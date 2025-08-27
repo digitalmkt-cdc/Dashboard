@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Dashboard – Contorno do Corpo (Vendas, Regiões, Unidades, Origens)</title>
+
+<!-- Libs -->
+<script src="https://cdn.jsdelivr.net/npm/dayjs@1/dayjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dayjs@1/plugin/weekOfYear.min.js"></script>
+<script>dayjs.extend(window.dayjs_plugin_weekOfYear)</script>
+
+<script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0"></script>
+
+<script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+<link  href="https://cdn.datatables.net/1.13.6/css/jquery.dataTables.min.css" rel="stylesheet">
+<script src="https://cdn.datatables.net/1.13.6/js/jquery.dataTables.min.js"></script>
+
+<style>
+  :root{
+    --bg:#0b0f14; --panel:#0f1620; --panel-2:#0c1219; --text:#e5eef6; --muted:#9cb3c9;
+    --good:#34d399; --bad:#f87171; --accent:#22d3ee; --green:#31c48d; --yellow:#f59e0b; --blue:#60a5fa; --pink:#f472b6;
+    --shadow:0 8px 28px rgba(0,0,0,.35); --radius:16px;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; font-family:ui-sans-serif,system-ui,-apple-system,Inter,Segoe UI,Roboto,Arial;
+    color:var(--text);
+    background:
+      radial-gradient(900px 600px at 110% -10%, rgba(49,196,141,.15), transparent 60%),
+      radial-gradient(900px 600px at -10% 0%, rgba(34,211,238,.12), transparent 60%),
+      var(--bg);
+  }
+  header{
+    display:flex; align-items:center; gap:16px; flex-wrap:wrap;
+    padding:16px 20px; background:linear-gradient(180deg, var(--panel-2), #0a0f15);
+    border-bottom:1px solid rgba(255,255,255,.06);
+  }
+  .brand{font-weight:800; letter-spacing:.2px}
+  .brand small{display:block; color:var(--muted); font-weight:600; margin-top:2px}
+  .filters{display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; align-items:end; padding:12px 20px;
+           background:rgba(255,255,255,.03); border-bottom:1px solid rgba(255,255,255,.06);}
+  .filters label{font-size:13px; color:var(--muted); display:flex; flex-direction:column; gap:6px}
+  select{appearance:none; border:1px solid rgba(255,255,255,.12); background:#0d141c; color:var(--text);
+         padding:10px 12px; border-radius:10px; outline:none;}
+  .status{font-size:12px; color:var(--muted); padding:0 20px 12px}
+  .kpiwrap{padding:20px; display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:20px;}
+  .card{background:linear-gradient(180deg, var(--panel), #0e1621); padding:18px; border-radius:var(--radius);
+        box-shadow:var(--shadow); border:1px solid rgba(255,255,255,.06);}
+  .card h2{margin:0 0 10px; font-size:16px; color:var(--muted); font-weight:700}
+  .kpi{font-size:22px; font-weight:900; display:flex; gap:8px; align-items:baseline; flex-wrap:wrap}
+  .kpi .sub{font-size:12px; color:var(--muted); font-weight:600}
+  .container{padding:20px; display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:20px;}
+  canvas{width:100%!important; height:auto!important}
+  table.dataTable{ color:var(--text); background:transparent }
+  table.dataTable thead th{ color:var(--muted); border-bottom:1px solid rgba(255,255,255,.08) }
+  table.dataTable tbody tr{ background:transparent }
+  table.dataTable tbody tr:hover{ background:rgba(255,255,255,.04) }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">CONTORNO DO CORPO
+    <small>Dashboard (Sheets) • Vendas por Mês/Semana, Região, Unidade, Origem</small>
+  </div>
+</header>
+
+<div class="filters">
+  <label>Período
+    <select id="fPeriodo">
+      <option value="all">Todos</option>
+      <option value="m1">Mês Atual</option>
+      <option value="m3">Últimos 3 meses</option>
+      <option value="m6">Últimos 6 meses</option>
+    </select>
+  </label>
+  <label>Região
+    <select id="fRegiao"><option value="all">Todas</option></select>
+  </label>
+  <label>Unidade
+    <select id="fUnidade"><option value="all">Todas</option></select>
+  </label>
+  <label>Origem
+    <select id="fOrigem"><option value="all">Todas</option></select>
+  </label>
+</div>
+<div class="status" id="status">Carregando…</div>
+
+<!-- KPIs -->
+<div class="kpiwrap" id="kpis"></div>
+
+<div class="container">
+  <div class="card"><h2>Vendas (R$) por Mês</h2><canvas id="chartMes"></canvas></div>
+  <div class="card"><h2>Vendas (R$) por Semana (ISO)</h2><canvas id="chartSemana"></canvas></div>
+  <div class="card"><h2>Vendas por Origem</h2><canvas id="chartOrigem"></canvas></div>
+  <div class="card"><h2>Vendas por Região</h2><canvas id="chartRegiao"></canvas></div>
+  <div class="card"><h2>Top 10 Unidades (R$)</h2><canvas id="chartUnidade"></canvas></div>
+
+  <div class="card" style="grid-column:1/-1">
+    <h2>Resumo por Mês × Região × Unidade</h2>
+    <table id="tabelaResumo" class="display" style="width:100%">
+      <thead>
+        <tr>
+          <th>Mês</th>
+          <th>Região</th>
+          <th>Unidade</th>
+          <th>Qtde Vendas</th>
+          <th>Valor Total</th>
+          <th>Ticket Médio</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+// ========== CONFIG ==========
+const SHEET_ID = "1emlJ4GBI7OF6K30_5j_PRPWJpHctETtE9wbFVjhux_M";
+const SHEET_METAS   = "Metas";
+const SHEET_REGIOES = "Regioes";
+const SHEET_VENDAS  = "Vendas";
+const urlCSV = (sheet) => `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheet)}`;
+
+const statusEl = document.getElementById('status');
+
+// ========== HELPERS ==========
+function parseNumberBR(val){
+  if (val===undefined || val===null) return 0;
+  const s = String(val).replace(/\s/g,'').replace('R$','').replace(/\./g,'').replace(',','.');
+  const n = parseFloat(s); return isNaN(n)?0:n;
+}
+function brl(n){ return n.toLocaleString('pt-BR', {style:'currency', currency:'BRL', maximumFractionDigits:0}); }
+function pct(n){ return `${Math.round(n)}%`; }
+function yyyymm(d){ return dayjs(d).format('YYYY-MM'); }
+function isoWeekLabel(d){
+  const y = dayjs(d).year();
+  const w = String(dayjs(d).week()).padStart(2,'0');
+  return `${y}-W${w}`;
+}
+function uniq(arr){ return Array.from(new Set(arr)); }
+
+async function fetchCSV(url){
+  return new Promise((resolve,reject)=>{
+    Papa.parse(url, { download:true, header:true, skipEmptyLines:true,
+      complete: (res)=> resolve(res.data), error: reject
+    });
+  });
+}
+
+// ========== DATASETS ==========
+let VENDAS=[], METAS=[], REGIOES=[];
+
+// ========== CHARTS (upsert) ==========
+Chart.register(ChartDataLabels);
+const dlTop = { color:'#e5eef6', anchor:'end', align:'top', offset:4, font:{weight:'700'} };
+
+function upsertLine(ref, canvasId, labels, data){
+  if(!ref){
+    ref = new Chart(document.getElementById(canvasId), {
+      type:'line',
+      data:{ labels, datasets:[{label:'R$ Vendas', data, fill:false, tension:.25}] },
+      options:{ plugins:{ legend:{display:false}, datalabels:{display:false} }, scales:{ y:{ beginAtZero:true } } }
+    });
+  }else{
+    ref.data.labels = labels; ref.data.datasets[0].data = data; ref.update();
+  }
+  return ref;
+}
+function upsertBar(ref, canvasId, labels, data, color){
+  if(!ref){
+    ref = new Chart(document.getElementById(canvasId), {
+      type:'bar',
+      data:{ labels, datasets:[{ data, backgroundColor:color }] },
+      options:{ plugins:{ legend:{display:false}, datalabels:{...dlTop, formatter:v=> v.toLocaleString('pt-BR')} }, scales:{ y:{ beginAtZero:true } } }
+    });
+  }else{
+    ref.data.labels = labels; ref.data.datasets[0].data = data; ref.update();
+  }
+  return ref;
+}
+function upsertPie(ref, canvasId, labels, data){
+  if(!ref){
+    ref = new Chart(document.getElementById(canvasId), {
+      type:'pie',
+      data:{ labels, datasets:[{ data }] },
+      options:{ plugins:{ datalabels:{ color:'#fff', formatter:(v,ctx)=> `${ctx.chart.data.labels[ctx.dataIndex]}: ${v.toLocaleString('pt-BR')}` } } }
+    });
+  }else{
+    ref.data.labels = labels; ref.data.datasets[0].data = data; ref.update();
+  }
+  return ref;
+}
+
+// ========== FILTROS ==========
+function aplicaFiltros(rows){
+  const p = document.getElementById('fPeriodo').value;
+  const reg = document.getElementById('fRegiao').value;
+  const uni = document.getElementById('fUnidade').value;
+  const org = document.getElementById('fOrigem').value;
+
+  let out = rows.slice();
+
+  if (p !== 'all'){
+    const now = dayjs();
+    const back = p==='m1'?1: p==='m3'?3:6;
+    const cutoff = now.subtract(back-1,'month').startOf('month');
+    out = out.filter(r => dayjs(r.dt).isAfter(cutoff.subtract(1,'day')));
+  }
+  if (reg !== 'all') out = out.filter(r => (r.regiao||'')===reg);
+  if (uni !== 'all') out = out.filter(r => (r.unidade||'')===uni);
+  if (org !== 'all') out = out.filter(r => (r.origem||'')===org);
+
+  return out;
+}
+
+// ========== RENDER ==========
+let chartMes, chartSemana, chartOrigem, chartRegiao, chartUnidade, dtResumo;
+
+function render(){
+  // normalizar vendas para campos necessários
+  const rows = VENDAS.map(v=>{
+    const dt = v['Data da venda'] ? new Date(v['Data da venda']) : null;
+    return {
+      unidade: v.Unidade || '—',
+      origem:  v.Origem || '—',
+      tipo:    v.Tipo || '',
+      valor:   parseNumberBR(v.Valor),
+      dt,
+      mes:     dt? yyyymm(dt) : '',
+      semana:  dt? isoWeekLabel(dt) : '',
+      regiao:  REGIOES.find(r=>{
+                 // tentativa 1: match exato por unidade
+                 if (r.Unidade && r.Unidade===v.Unidade) return true;
+                 // tentativa 2: se houver ID_UNIDADE nos dois (opcional)
+                 if (r.ID_UNIDADE && v.ID_UNIDADE && r.ID_UNIDADE===v.ID_UNIDADE) return true;
+                 return false;
+               })?.Região || 'Desconhecida'
+    };
+  });
+
+  // preencher options (uma vez ou sempre seguro)
+  const meses = uniq(rows.filter(r=>r.mes).map(r=>r.mes)).sort();
+  const regioes = uniq(rows.map(r=>r.regiao)).sort();
+  const unidades = uniq(rows.map(r=>r.unidade)).sort();
+  const origens = uniq(rows.map(r=>r.origem)).sort();
+
+  document.getElementById('fRegiao').innerHTML = '<option value="all">Todas</option>' + regioes.map(r=>`<option>${r}</option>`).join('');
+  document.getElementById('fUnidade').innerHTML = '<option value="all">Todas</option>' + unidades.map(u=>`<option>${u}</option>`).join('');
+  document.getElementById('fOrigem').innerHTML  = '<option value="all">Todas</option>' + origens.map(o=>`<option>${o}</option>`).join('');
+
+  const flt = aplicaFiltros(rows);
+  statusEl.textContent = `${flt.length} registros após filtros`;
+
+  // KPIs
+  const totalVendas = flt.reduce((s,r)=>s+r.valor,0);
+  const qtd = flt.length;
+  const clientes = flt.filter(r=>r.tipo==='CLIENTE').length;
+  const oportunidades = flt.filter(r=>r.tipo==='OPORTUNIDADE').length;
+  const conv = (qtd? (clientes/qtd*100):0);
+  const ticket = clientes? (totalVendas/clientes):0;
+
+  const kpis = [
+    { t:'Vendas Totais', v: brl(totalVendas) },
+    { t:'Quantidade', v: qtd.toLocaleString('pt-BR') },
+    { t:'Clientes', v: clientes.toLocaleString('pt-BR') },
+    { t:'Oportunidades', v: oportunidades.toLocaleString('pt-BR') },
+    { t:'Conversão (Clientes/Qtde)', v: pct(conv) },
+    { t:'Ticket Médio', v: brl(ticket) },
+  ];
+  document.getElementById('kpis').innerHTML = kpis.map(k=>`
+    <div class="card"><div class="kpi">${k.v}</div><div class="sub">${k.t}</div></div>
+  `).join('');
+
+  // Vendas por Mês
+  const byMes = {};
+  flt.forEach(r=>{ if(!r.mes) return; byMes[r.mes]=(byMes[r.mes]||0)+r.valor; });
+  const lblMes = Object.keys(byMes).sort();
+  const datMes = lblMes.map(m=>byMes[m]);
+  chartMes = upsertLine(chartMes,'chartMes',lblMes,datMes);
+
+  // Vendas por Semana
+  const bySem = {};
+  flt.forEach(r=>{ if(!r.semana) return; bySem[r.semana]=(bySem[r.semana]||0)+r.valor; });
+  const lblSem = Object.keys(bySem).sort();
+  const datSem = lblSem.map(w=>bySem[w]);
+  chartSemana = upsertLine(chartSemana,'chartSemana',lblSem,datSem);
+
+  // Vendas por Origem
+  const byOrg = {};
+  flt.forEach(r=>{ byOrg[r.origem]=(byOrg[r.origem]||0)+r.valor; });
+  const lblOrg = Object.keys(byOrg);
+  const datOrg = lblOrg.map(o=>byOrg[o]);
+  chartOrigem = upsertPie(chartOrigem,'chartOrigem',lblOrg,datOrg);
+
+  // Vendas por Região
+  const byReg = {};
+  flt.forEach(r=>{ byReg[r.regiao]=(byReg[r.regiao]||0)+r.valor; });
+  const lblReg = Object.keys(byReg);
+  const datReg = lblReg.map(k=>byReg[k]);
+  chartRegiao = upsertBar(chartRegiao,'chartRegiao',lblReg,datReg,'#22d3ee');
+
+  // Top 10 Unidades (R$)
+  const byUni = {};
+  flt.forEach(r=>{ byUni[r.unidade]=(byUni[r.unidade]||0)+r.valor; });
+  const topUni = Object.entries(byUni).sort((a,b)=>b[1]-a[1]).slice(0,10);
+  chartUnidade = upsertBar(chartUnidade,'chartUnidade',topUni.map(x=>x[0]), topUni.map(x=>x[1]), '#31c48d');
+
+  // Tabela Resumo mês × região × unidade
+  const key = r => `${r.mes}|${r.regiao}|${r.unidade}`;
+  const map = new Map();
+  flt.forEach(r=>{
+    const k = key(r);
+    if(!map.has(k)) map.set(k,{ mes:r.mes, regiao:r.regiao, unidade:r.unidade, qtd:0, valor:0, clientes:0 });
+    const x = map.get(k);
+    x.qtd += 1;
+    x.valor += r.valor;
+    if (r.tipo==='CLIENTE') x.clientes += 1;
+  });
+  const dataResumo = Array.from(map.values()).sort((a,b)=> (a.mes>b.mes?1:-1) || (a.regiao>b.regiao?1:-1) || (a.unidade>b.unidade?1:-1))
+    .map(x=> [x.mes, x.regiao, x.unidade, x.qtd, x.valor, x.clientes? x.valor/x.clientes : 0]);
+
+  if (window.dtResumo){
+    dtResumo.clear(); dtResumo.rows.add(dataResumo).draw();
+  } else {
+    dtResumo = $('#tabelaResumo').DataTable({
+      data: dataResumo,
+      columns: [
+        { title:'Mês' }, { title:'Região' }, { title:'Unidade' },
+        { title:'Qtde Vendas' },
+        { title:'Valor Total',
+          render: $.fn.dataTable.render.number('.', ',', 0, 'R$ ') },
+        { title:'Ticket Médio',
+          render: $.fn.dataTable.render.number('.', ',', 0, 'R$ ') }
+      ],
+      order:[[0,'asc'],[1,'asc'],[2,'asc']],
+      dom:'ftip',
+      language:{ search:'Buscar:', info:'_START_–_END_ de _TOTAL_', paginate:{ previous:'Anterior', next:'Próxima' } }
+    });
+  }
+}
+
+// ========== BOOT ==========
+async function boot(){
+  try{
+    statusEl.textContent = "Carregando dados…";
+    const [metas, reg, vend] = await Promise.all([
+      fetchCSV(urlCSV(SHEET_METAS)),
+      fetchCSV(urlCSV(SHEET_REGIOES)),
+      fetchCSV(urlCSV(SHEET_VENDAS))
+    ]);
+    METAS = metas;
+    REGIOES = reg;
+    VENDAS = vend;
+
+    statusEl.textContent = "";
+    render();
+  }catch(e){
+    console.error(e);
+    statusEl.textContent = "Erro ao carregar. Verifique permissões e nomes das abas: Metas, Regioes, Vendas.";
+  }
+}
+
+['fPeriodo','fRegiao','fUnidade','fOrigem'].forEach(id=>{
+  document.getElementById(id).addEventListener('change', render);
+});
+
+boot();
+</script>
+</body>
+</html>
